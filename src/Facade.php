@@ -3,7 +3,9 @@
 namespace Crmeb\Easypay;
 
 use Crmeb\Easypay\Config\AbstractConfig;
+use Crmeb\Easypay\Config\AllinpayConfig;
 use Crmeb\Easypay\Config\UnionMerConfig;
+use Crmeb\Easypay\Gateway\AllinpayService;
 use Crmeb\Easypay\Gateway\UnionMerService;
 use Psr\Log\LoggerInterface;
 use Psr\SimpleCache\CacheInterface;
@@ -13,6 +15,7 @@ use Crmeb\Easypay\Config\CommonConfig;
  * Facade
  * @package Crmeb\Easypay
  * @method UnionMerService unionmer(UnionMerConfig $config = null)
+ * @method AllinpayService allinpay(AllinpayConfig $config = null)
  */
 class Facade
 {
@@ -21,6 +24,7 @@ class Facade
      */
     private $register = [
         'unionmer' => UnionMerService::class,
+        'allinpay' => AllinpayService::class,
     ];
 
     /**
