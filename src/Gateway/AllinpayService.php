@@ -3,13 +3,14 @@
 namespace Crmeb\Easypay\Gateway;
 
 use Crmeb\Easypay\Config\AllinpayConfig;
+use Crmeb\Easypay\Enum\PayAllinpayEnum;
 use Crmeb\Easypay\Enum\PayGatewayTypeEnum;
 use Crmeb\Easypay\Gateway\Allinpay\Pay;
 use Psr\Log\LoggerInterface;
 use Psr\SimpleCache\CacheInterface;
 
 /**
- * 通联收银宝（当面付）
+ * 通联收银宝（网上收银-统一下单）
  * Class AllinpayService
  * @package Crmeb\Easypay\Gateway
  */
@@ -38,51 +39,79 @@ class AllinpayService
     }
 
     /**
-     * 当面付（跳转通联收银台，支持支付宝/微信/云闪付扫码）
+     * 统一下单（扫码支付）
+     * 返回 payinfo 二维码串，由商户自行渲染二维码，用户使用对应渠道扫码支付
      * @param string $orderId 商户订单号
      * @param string $amount 支付金额（元）
-     * @param string $returl 支付成功跳转地址（https且不允许带参数）
-     * @param string $subject 业务备注（原样返回）
-     * @param array $options 其他参数，如 submittime 截止支付时间
-     * @return string 跳转URL
-     * @throws \Crmeb\Easypay\Exception\InvalidConfigException
+     * @param string $body 订单标题
+     * @param array $options 其他参数：paytype（A01支付宝/W01微信）、validtime、remark、notify_url、acct、sub_appid 等
+     * @return array 响应结果，payinfo 为二维码串
      * @throws \Crmeb\Easypay\Exception\PayException
+     * @throws \Crmeb\Easypay\Exception\PayResponseException
+     * @throws \Crmeb\Easypay\Exception\InvalidSignException
+     * @throws \GuzzleHttp\Exception\GuzzleException
      */
-    public function facePay(string $orderId, string $amount, string $returl = '', string $subject = '', array $options = [])
+    public function scanPay(string $orderId, string $amount, string $body = '', array $options = [])
     {
+        $params = $this->buildScanParams($orderId, $amount, $body, $options);
+
+        return $this->payGateway->pay(PayGatewayTypeEnum::NATIVE_PAY, $params);
+    }
+
+    /**
+     * 构建统一下单参数
+     * @param string $orderId
+     * @param string $amount
+     * @param string $body
+     * @param array $options
+     * @return array
+     */
+    protected function buildScanParams(string $orderId, string $amount, string $body = '', array $options = []): array
+    {
+        $payType = $options['paytype'] ?? ($this->config->getPayType() ?: PayAllinpayEnum::PAY_TYPE_ALIPAY_NATIVE);
+
         $params = [
-            'c'        => $this->config->getQrcode(),
-            'oid'      => $orderId,
-            'amt'      => bcmul($amount, 100, 0),
-            'signtype' => $this->config->getSignType() ?: 'RSA',
+            'trxamt'     => bcmul($amount, 100, 0),
+            'reqsn'      => $orderId,
+            'paytype'    => $payType,
+            'body'       => $body ?: $orderId,
+            'remark'     => isset($options['remark']) ? $options['remark'] : '订单支付',
+            'validtime'  => isset($options['validtime']) ? $options['validtime'] : 5,
+            'notify_url' => isset($options['notify_url']) ? $options['notify_url'] : $this->config->getNotifyUrl(),
         ];
 
-        if ($returl) {
-            $params['returl'] = $returl;
-            // 传returl时trxreserve必填
-            $params['trxreserve'] = $subject ?: $orderId;
-        } elseif ($subject) {
-            $params['trxreserve'] = $subject;
+        // JS支付等场景附加参数
+        if (!empty($options['acct'])) {
+            $params['acct'] = $options['acct'];
+        }
+        if (!empty($options['sub_appid'])) {
+            $params['sub_appid'] = $options['sub_appid'];
         }
 
-        $params = array_merge($params, $options);
+        // 其余扩展参数透传
+        unset($options['paytype'], $options['remark'], $options['validtime'], $options['notify_url'], $options['acct'], $options['sub_appid']);
 
-        return $this->payGateway->pay(PayGatewayTypeEnum::PAGE_PAY, $params);
+        return array_merge($params, $options);
     }
 
     /**
      * 查询订单
      * @param string $orderId 商户订单号
-     * @param string $trxDate 交易日期 mmdd，为空默认当天
+     * @param string $trxId 平台交易流水（可选，建议优先使用）
      * @return array
      * @throws \Crmeb\Easypay\Exception\PayException
      * @throws \Crmeb\Easypay\Exception\PayResponseException
      * @throws \Crmeb\Easypay\Exception\InvalidSignException
      * @throws \GuzzleHttp\Exception\GuzzleException
      */
-    public function query(string $orderId, string $trxDate = '')
+    public function query(string $orderId, string $trxId = '')
     {
-        return $this->payGateway->find(['orderId' => $orderId, 'trxdate' => $trxDate], 'query');
+        $order = ['reqsn' => $orderId];
+        if ($trxId) {
+            $order['trxid'] = $trxId;
+        }
+
+        return $this->payGateway->find($order, 'query');
     }
 
     /**

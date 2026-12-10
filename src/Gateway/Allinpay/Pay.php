@@ -15,7 +15,7 @@ use GuzzleHttp\Exception\GuzzleException;
 use Psr\SimpleCache\InvalidArgumentException;
 
 /**
- * 通联收银宝（当面付）
+ * 通联收银宝（网上收银-统一下单）
  * Class Pay
  * @package Crmeb\Easypay\Gateway\Allinpay
  */
@@ -53,12 +53,16 @@ class Pay extends AbstractPay implements PayInterface
     }
 
     /**
-     * 发起支付：生成当面付跳转收银台URL
+     * 发起支付（统一下单）
+     * 扫码支付返回 payinfo 二维码串，由商户自行渲染二维码
      * @param string $gateway
      * @param array $params
-     * @return string
-     * @throws InvalidConfigException
+     * @return array
+     * @throws GuzzleException
+     * @throws InvalidArgumentException
+     * @throws InvalidSignException
      * @throws PayException
+     * @throws PayResponseException
      */
     public function pay($gateway, array $params = [])
     {
@@ -67,15 +71,17 @@ class Pay extends AbstractPay implements PayInterface
             throw new PayException('不支持的支付渠道接口');
         }
 
-        // 合并公共参数并使用RSA签名组装跳转URL
         $params = array_merge($this->payload, $params);
+        if (!isset($params['version'])) {
+            $params['version'] = '11';
+        }
 
-        return $this->support->facePayUrl($params);
+        return $this->request(PayAllinpayEnum::UNITORDER_PAY_PATH, $params);
     }
 
     /**
      * 查询订单
-     * @param string|array $order
+     * @param string|array $order ['reqsn' => 商户订单号, 'trxid' => 平台流水（可选）]
      * @param string $type
      * @return array
      * @throws GuzzleException
@@ -87,13 +93,20 @@ class Pay extends AbstractPay implements PayInterface
     public function find($order, string $type)
     {
         $params = $this->payload;
-        $params['trxdate'] = is_array($order) && !empty($order['trxdate']) ? $order['trxdate'] : date('md');
-        $params['orderid'] = is_array($order) ? ($order['orderId'] ?? '') : $order;
-        if (is_array($order) && !empty($order['trxid'])) {
-            $params['trxid'] = $order['trxid'];
+        $params['version'] = '11';
+
+        if (is_array($order)) {
+            if (!empty($order['reqsn'])) {
+                $params['reqsn'] = $order['reqsn'];
+            }
+            if (!empty($order['trxid'])) {
+                $params['trxid'] = $order['trxid'];
+            }
+        } else {
+            $params['reqsn'] = $order;
         }
 
-        return $this->request(PayAllinpayEnum::QUERY_ORDER_PATH, $params);
+        return $this->request(PayAllinpayEnum::QUERY_PATH, $params);
     }
 
     /**
@@ -169,8 +182,8 @@ class Pay extends AbstractPay implements PayInterface
      * 验证异步通知
      * @param array $content
      * @return array
-     * @throws InvalidSignException
      * @throws InvalidConfigException
+     * @throws InvalidSignException
      */
     public function verify(array $content)
     {
